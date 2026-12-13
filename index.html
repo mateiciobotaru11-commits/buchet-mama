@@ -1,0 +1,564 @@
+<!DOCTYPE html>
+<html lang="ro">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Ziua mamei</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    html, body {
+      width: 100%;
+      min-height: 100%;
+      background-color: #F7EFE4;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow-x: hidden;
+      font-family: Georgia, "Times New Roman", serif;
+    }
+    .stage {
+      position: relative;
+      width: 100%;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background-color: #F7EFE4;
+    }
+    canvas {
+      display: block;
+      max-width: 100%;
+      height: auto;
+    }
+    .replay-btn {
+      position: fixed;
+      top: 14px;
+      right: 14px;
+      z-index: 10;
+      background: rgba(74, 25, 44, 0.08);
+      color: #4A192C;
+      border: 1px solid rgba(74, 25, 44, 0.22);
+      border-radius: 999px;
+      padding: 7px 14px;
+      font-family: Georgia, "Times New Roman", serif;
+      font-size: 13px;
+      cursor: pointer;
+    }
+    .replay-btn:hover {
+      background: rgba(74, 25, 44, 0.15);
+    }
+  </style>
+</head>
+<body>
+  <div class="stage">
+    <button class="replay-btn" id="replayBtn" type="button">Reia</button>
+    <canvas id="bouquetCanvas"></canvas>
+  </div>
+
+  <script>
+    const W = 760;
+    const H = 720;
+    const OX = W / 2.0;
+    const OY = H / 2.0;
+
+    const canvas = document.getElementById("bouquetCanvas");
+    const ctx = canvas.getContext("2d");
+    const replayBtn = document.getElementById("replayBtn");
+
+    function setupCanvas() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.round(W * dpr);
+      canvas.height = Math.round(H * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    setupCanvas();
+    window.addEventListener("resize", setupCanvas);
+
+    class BrowserScreen {
+      constructor() {
+        this._bg = "#F7EFE4";
+        this.n = 1;
+        this.delay = 2;
+        this._ops = 0;
+      }
+      bgcolor(col) {
+        this._bg = col;
+        ctx.fillStyle = col;
+        ctx.fillRect(0, 0, W, H);
+      }
+      title(text) {
+        document.title = text;
+      }
+      tracer(n = 1, delay = 0) {
+        this.n = Math.max(1, parseInt(n, 10) || 1);
+        this.delay = Math.max(0, parseInt(delay, 10) || 0);
+      }
+      async tick() {
+        this._ops += 1;
+        if (this._ops % this.n === 0) {
+          await new Promise((r) => setTimeout(r, Math.max(1, this.delay)));
+        }
+      }
+      update() {}
+    }
+
+    class BrowserTurtle {
+      constructor(scr) {
+        this.screen = scr;
+        this.x = 0.0;
+        this.y = 0.0;
+        this.heading = 0.0;
+        this.pen = true;
+        this.penColor = "#000000";
+        this.fillColor = "#000000";
+        this.width = 1.0;
+        this.filling = false;
+        this.fillPts = [];
+      }
+      _toC(x, y) {
+        return [OX + x, OY - y];
+      }
+      speed(s) {}
+      hideturtle() {}
+      penup() {
+        this.pen = false;
+      }
+      pendown() {
+        this.pen = true;
+      }
+      pensize(w) {
+        this.width = parseFloat(w);
+      }
+      color(pencol, fillcol = null) {
+        this.penColor = pencol;
+        this.fillColor = fillcol !== null ? fillcol : pencol;
+      }
+      setheading(ang) {
+        this.heading = parseFloat(ang);
+      }
+      left(ang) {
+        this.heading += parseFloat(ang);
+      }
+      right(ang) {
+        this.heading -= parseFloat(ang);
+      }
+      begin_fill() {
+        this.filling = true;
+        this.fillPts = [[this.x, this.y]];
+      }
+      async end_fill() {
+        if (this.filling && this.fillPts.length >= 3) {
+          ctx.save();
+          ctx.fillStyle = this.fillColor;
+          ctx.beginPath();
+          this.fillPts.forEach(([px, py], idx) => {
+            const [cx, cy] = this._toC(px, py);
+            if (idx === 0) ctx.moveTo(cx, cy);
+            else ctx.lineTo(cx, cy);
+          });
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+          await this.screen.tick();
+        }
+        this.filling = false;
+        this.fillPts = [];
+      }
+      async goto(x, y) {
+        const nx = parseFloat(x);
+        const ny = parseFloat(y);
+        if (this.pen && !this.filling) {
+          const [x1, y1] = this._toC(this.x, this.y);
+          const [x2, y2] = this._toC(nx, ny);
+          ctx.save();
+          ctx.strokeStyle = this.penColor;
+          ctx.lineWidth = this.width;
+          ctx.lineCap = "round";
+          ctx.lineJoin = "round";
+          ctx.beginPath();
+          ctx.moveTo(x1, y1);
+          ctx.lineTo(x2, y2);
+          ctx.stroke();
+          ctx.restore();
+          await this.screen.tick();
+        }
+        this.x = nx;
+        this.y = ny;
+        if (this.filling) {
+          this.fillPts.push([this.x, this.y]);
+        }
+      }
+      async forward(dist) {
+        const rad = (this.heading * Math.PI) / 180.0;
+        await this.goto(this.x + Math.cos(rad) * dist, this.y + Math.sin(rad) * dist);
+      }
+      async circle(radius, extent = 360.0) {
+        const steps = Math.max(24, Math.round(Math.abs(extent) / 5.0));
+        const stepExt = parseFloat(extent) / steps;
+        const sign = radius >= 0 ? 1.0 : -1.0;
+        const absR = Math.abs(parseFloat(radius));
+        for (let i = 0; i < steps; i++) {
+          const hRad = (this.heading * Math.PI) / 180.0;
+          const toCenter = hRad + sign * (Math.PI / 2.0);
+          const cx = this.x + Math.cos(toCenter) * absR;
+          const cy = this.y + Math.sin(toCenter) * absR;
+          this.heading += stepExt;
+          const newHRad = (this.heading * Math.PI) / 180.0;
+          const fromCenter = newHRad - sign * (Math.PI / 2.0);
+          const nx = cx + Math.cos(fromCenter) * absR;
+          const ny = cy + Math.sin(fromCenter) * absR;
+          await this.goto(nx, ny);
+        }
+      }
+      async write(text, align = "center", font = ["Georgia", 19, "bold"]) {
+        const [cx, cy] = this._toC(this.x, this.y);
+        const family = font[0] || "Georgia";
+        const size = Math.round((font[1] || 19) * 1.35);
+        const weight = font[2] || "normal";
+        ctx.save();
+        ctx.fillStyle = this.penColor;
+        ctx.font = `${weight} ${size}px "${family}", Georgia, serif`;
+        ctx.textAlign = align;
+        ctx.textBaseline = "middle";
+        ctx.fillText(String(text), cx, cy);
+        ctx.restore();
+        await this.screen.tick();
+      }
+    }
+
+    let runId = 0;
+
+    async function runBouquet() {
+      const currentRun = ++runId;
+      const screen = new BrowserScreen();
+      screen.bgcolor("#F7EFE4");
+      screen.title("Ziua mamei");
+      screen.tracer(1, 2);
+
+      const t = new BrowserTurtle(screen);
+      t.speed(0);
+      t.hideturtle();
+
+      function muta(x, y) {
+        t.penup();
+        t.x = parseFloat(x);
+        t.y = parseFloat(y);
+        t.pendown();
+      }
+
+      function puncteTulpina(xStart, yStart, xVarf, yVarf, curbura, pasi = 14) {
+        const pts = [];
+        for (let i = 0; i <= pasi; i++) {
+          const f = i / pasi;
+          const x = xStart + (xVarf - xStart) * f + Math.sin(f * Math.PI) * curbura;
+          const y = yStart + (yVarf - yStart) * f;
+          pts.push([x, y]);
+        }
+        return pts;
+      }
+
+      async function deseneazaTulpinaCuVarf(xStart, yStart, xVarf, yVarf, curbura, grosime = 4.5, culoare = "#2F5E2B") {
+        if (currentRun !== runId) return [0, 0];
+        const pts = puncteTulpina(xStart, yStart, xVarf, yVarf, curbura, 14);
+        muta(pts[0][0], pts[0][1]);
+        t.color(culoare);
+        t.pensize(grosime);
+        for (let i = 1; i < pts.length; i++) {
+          if (currentRun !== runId) return [0, 0];
+          await t.goto(pts[i][0], pts[i][1]);
+        }
+        return pts[pts.length - 1];
+      }
+
+      async function deseneazaFrunza(x, y, unghiDeg, lungime, latime, culoare = "#3E7C36") {
+        if (currentRun !== runId) return;
+        const rad = (unghiDeg * Math.PI) / 180.0;
+        const dx = Math.cos(rad);
+        const dy = Math.sin(rad);
+        const nx = -dy;
+        const ny = dx;
+
+        muta(x, y);
+        t.pensize(1);
+        t.color(culoare, culoare);
+        t.begin_fill();
+
+        const pasi = 12;
+        for (let i = 0; i <= pasi; i++) {
+          const f = i / pasi;
+          const profil = Math.sin(f * Math.PI) * (latime * 0.5);
+          const px = x + dx * (lungime * f) + nx * profil;
+          const py = y + dy * (lungime * f) + ny * profil;
+          await t.goto(px, py);
+        }
+
+        for (let i = pasi; i >= 0; i--) {
+          const f = i / pasi;
+          const profil = Math.sin(f * Math.PI) * (latime * 0.5);
+          const px = x + dx * (lungime * f) - nx * profil;
+          const py = y + dy * (lungime * f) - ny * profil;
+          await t.goto(px, py);
+        }
+
+        await t.end_fill();
+      }
+
+      async function deseneazaPetala(cx, cy, unghiDeg, lungime, latime, culoare) {
+        if (currentRun !== runId) return;
+        const rad = (unghiDeg * Math.PI) / 180.0;
+        const dx = Math.cos(rad);
+        const dy = Math.sin(rad);
+        const nx = -dy;
+        const ny = dx;
+
+        muta(cx, cy);
+        t.pensize(1);
+        t.color(culoare, culoare);
+        t.begin_fill();
+
+        const pasi = 10;
+        for (let i = 1; i <= pasi; i++) {
+          const f = i / pasi;
+          const lat = Math.pow(Math.sin(f * Math.PI), 0.75) * (latime * 0.5);
+          const px = cx + dx * (lungime * f) + nx * lat;
+          const py = cy + dy * (lungime * f) + ny * lat;
+          await t.goto(px, py);
+        }
+
+        for (let i = pasi - 1; i >= 0; i--) {
+          const f = i / pasi;
+          const lat = Math.pow(Math.sin(f * Math.PI), 0.75) * (latime * 0.5);
+          const px = cx + dx * (lungime * f) - nx * lat;
+          const py = cy + dy * (lungime * f) - ny * lat;
+          await t.goto(px, py);
+        }
+
+        await t.end_fill();
+      }
+
+      async function deseneazaCercPlin(cx, cy, raza, culoare) {
+        if (currentRun !== runId) return;
+        muta(cx, cy - raza);
+        t.setheading(0);
+        t.pensize(1);
+        t.color(culoare, culoare);
+        t.begin_fill();
+        await t.circle(raza);
+        await t.end_fill();
+      }
+
+      async function deseneazaFloareFrezie(x, y, culoarePetale, culoareCentru, dimensiune = 36, unghiOrientare = 0) {
+        const lung = dimensiune * 0.65;
+        const lat = dimensiune * 0.42;
+        for (let i = 0; i < 6; i++) {
+          await deseneazaPetala(x, y, unghiOrientare + i * 60, lung, lat, culoarePetale);
+        }
+        await deseneazaCercPlin(x, y, dimensiune * 0.15, culoareCentru);
+      }
+
+      async function deseneazaLalea(x, y, culoarePrincipala, culoareUmbra, marime = 36, unghi = 0) {
+        const rad = (unghi * Math.PI) / 180.0;
+        const cosA = Math.cos(rad);
+        const sinA = Math.sin(rad);
+
+        function rot(lx, ly) {
+          const rx = lx * cosA - ly * sinA;
+          const ry = lx * sinA + ly * cosA;
+          return [x + rx, y + ry];
+        }
+
+        muta(...rot(0, 0));
+        t.pensize(1);
+        t.color(culoareUmbra, culoareUmbra);
+        t.begin_fill();
+        const pasi = 16;
+        for (let i = 0; i <= pasi; i++) {
+          const u = i / pasi;
+          const lx = (u - 0.5) * marime * 1.15;
+          const cupaSus = Math.sin(u * Math.PI) * marime * 0.95;
+          const ondulatie = Math.abs(Math.sin(u * Math.PI * 2.5)) * marime * 0.14;
+          const ly = cupaSus + ondulatie;
+          await t.goto(...rot(lx, ly));
+        }
+        await t.goto(...rot(0, 0));
+        await t.end_fill();
+
+        muta(...rot(0, 0));
+        t.color(culoarePrincipala, culoarePrincipala);
+        t.begin_fill();
+        for (let i = 0; i <= pasi; i++) {
+          const u = i / pasi;
+          const lx = (u - 0.5) * marime * 1.12;
+          const cupaSus = Math.sin(u * Math.PI) * marime * 0.78;
+          const ondulatie = Math.sin(u * Math.PI * 2.0) * marime * 0.08;
+          const ly = cupaSus + ondulatie;
+          await t.goto(...rot(lx, ly));
+        }
+        await t.goto(...rot(0, 0));
+        await t.end_fill();
+      }
+
+      async function deseneazaFloareMareRotunda(x, y, culoarePetale, culoareCentru, raza = 35, nrPetale = 10) {
+        const lung = raza * 0.66;
+        const lat = raza * 0.36;
+        for (let i = 0; i < nrPetale; i++) {
+          const ang = i * (360.0 / nrPetale);
+          await deseneazaPetala(x, y, ang, lung, lat, culoarePetale);
+        }
+        await deseneazaCercPlin(x, y, raza * 0.19, culoareCentru);
+      }
+
+      async function deseneazaFloareMica5Petale(x, y, culoare, centru = "#F4A226", raza = 16) {
+        const lung = raza * 0.62;
+        const lat = raza * 0.46;
+        for (let i = 0; i < 5; i++) {
+          await deseneazaPetala(x, y, i * 72 + 18, lung, lat, culoare);
+        }
+        await deseneazaCercPlin(x, y, raza * 0.16, centru);
+      }
+
+      async function deseneazaInima(x, y, marime, culoare = "#D62828") {
+        muta(x, y);
+        t.setheading(0);
+        t.pensize(1);
+        t.color(culoare, culoare);
+        t.begin_fill();
+        t.left(140);
+        await t.forward(marime);
+        await t.circle(-marime * 0.5, 200);
+        t.left(120);
+        await t.circle(-marime * 0.5, 200);
+        await t.forward(marime);
+        await t.end_fill();
+        t.setheading(0);
+      }
+
+      async function deseneazaFunda(x, y) {
+        t.pensize(8);
+        t.color("#9E142C");
+        muta(x - 6, y);
+        await t.goto(x - 35, y - 65);
+        muta(x + 6, y);
+        await t.goto(x + 35, y - 65);
+
+        for (const directie of [-1, 1]) {
+          await deseneazaPetala(x, y, 90 + directie * 68, 42, 26, "#C9184A");
+        }
+
+        await deseneazaCercPlin(x, y, 9, "#8F1026");
+      }
+
+      // 1. Frunze bogate la baza buchetului
+      const bazaX = 0;
+      const bazaY = -160;
+      const frunzeJos = [
+        [-56, -108, 152, 118, 28, "#4A8C3F"],
+        [-38, -118, 134, 132, 30, "#387330"],
+        [-18, -125, 114, 148, 32, "#2D6126"],
+        [0, -128, 90, 152, 32, "#387330"],
+        [18, -125, 66, 148, 32, "#2D6126"],
+        [38, -118, 46, 132, 30, "#387330"],
+        [56, -108, 28, 118, 28, "#4A8C3F"],
+      ];
+      for (const [fx, fy, ung, lung, lat, col] of frunzeJos) {
+        await deseneazaFrunza(fx, fy, ung, lung, lat, col);
+      }
+
+      // 2. Tulpini ordonate de la spate spre fata
+      const tulpiniConfig = [
+        [-76, 132, -18, 4.2, "#2A5426", "rotunda", ["#FF758F", "#800F2F", 35, 10]],
+        [-36, 148, -10, 4.6, "#254B22", "frezie", ["#9D4EDD", "#F4A226", 37, 10]],
+        [0, 160, 0, 4.8, "#254B22", "lalea", ["#D90429", "#780000", 38, 0]],
+        [36, 148, 10, 4.6, "#254B22", "frezie", ["#C9184A", "#FFB703", 37, -10]],
+        [76, 132, 18, 4.2, "#2A5426", "rotunda", ["#F77F00", "#6A040F", 35, 10]],
+
+        [-122, 48, -28, 4.2, "#2F5E2B", "lalea", ["#E85D04", "#9D0208", 35, 24]],
+        [-96, 86, -22, 4.4, "#2A5426", "frezie", ["#F4A226", "#9D0208", 36, 20]],
+        [96, 86, 22, 4.4, "#2A5426", "frezie", ["#B5179E", "#FFB703", 36, -20]],
+        [122, 48, 28, 4.2, "#2F5E2B", "lalea", ["#9D4EDD", "#5A189A", 35, -24]],
+
+        [-84, 52, -16, 4.0, "#356B31", "rotunda", ["#C77DFF", "#5A189A", 34, 10]],
+        [-52, 84, -10, 4.2, "#356B31", "lalea", ["#F77F00", "#9D0208", 34, 12]],
+        [-20, 108, -4, 4.2, "#2F5E2B", "rotunda", ["#FF4D6D", "#800F2F", 35, 10]],
+        [16, 110, 4, 4.2, "#2F5E2B", "frezie", ["#E87A14", "#6A040F", 35, -8]],
+        [50, 86, 10, 4.2, "#356B31", "rotunda", ["#9D4EDD", "#FFB703", 34, 10]],
+        [84, 52, 16, 4.0, "#356B31", "frezie", ["#FF4D6D", "#780000", 34, -15]],
+
+        [-58, 34, -10, 3.8, "#3E7C36", "frezie", ["#F4A226", "#9D0208", 32, 12]],
+        [-26, 56, -4, 3.8, "#3E7C36", "lalea", ["#C9184A", "#6A040F", 33, 5]],
+        [4, 62, 2, 3.8, "#3E7C36", "rotunda", ["#F77F00", "#590D22", 33, 9]],
+        [34, 54, 6, 3.8, "#3E7C36", "lalea", ["#B5179E", "#5A189A", 33, -8]],
+        [62, 34, 10, 3.8, "#3E7C36", "frezie", ["#C77DFF", "#9D0208", 32, -12]],
+      ];
+
+      const varfuri = [];
+      for (const [tx, ty, curb, gros, colT, tip, params] of tulpiniConfig) {
+        const [vx, vy] = await deseneazaTulpinaCuVarf(bazaX, bazaY, tx, ty, curb, gros, colT);
+        varfuri.push([vx, vy, tip, params]);
+      }
+
+      const frunzeMijlocii = [
+        [-104, 24, 132, 62, 18, "#4A8C3F"],
+        [104, 24, 48, 62, 18, "#4A8C3F"],
+        [-42, 18, 116, 58, 17, "#3E7C36"],
+        [42, 18, 64, 58, 17, "#3E7C36"],
+      ];
+      for (const [fx, fy, ung, lung, lat, col] of frunzeMijlocii) {
+        await deseneazaFrunza(fx, fy, ung, lung, lat, col);
+      }
+
+      for (const [vx, vy, tip, params] of varfuri) {
+        if (tip === "frezie") {
+          const [c1, c2, dim, ang] = params;
+          await deseneazaFloareFrezie(vx, vy, c1, c2, dim, ang);
+        } else if (tip === "lalea") {
+          const [c1, c2, mar, ang] = params;
+          await deseneazaLalea(vx, vy, c1, c2, mar, ang);
+        } else if (tip === "rotunda") {
+          const [c1, c2, rz, npet] = params;
+          await deseneazaFloareMareRotunda(vx, vy, c1, c2, rz, npet);
+        }
+      }
+
+      const floriMici = [
+        [-76, 18, "#FF4D6D", "#FFB703", 16],
+        [-42, 14, "#9D4EDD", "#FFB703", 16],
+        [-10, 24, "#E85D04", "#FFE66D", 17],
+        [22, 22, "#C9184A", "#FFB703", 16],
+        [52, 16, "#F77F00", "#780000", 16],
+        [78, 18, "#B5179E", "#FFB703", 16],
+        [-46, 124, "#FF758F", "#800F2F", 15],
+        [0, 128, "#F4A226", "#9D0208", 16],
+        [46, 124, "#C77DFF", "#5A189A", 15],
+      ];
+      for (const [mx, my, mcol, mcentru, mraza] of floriMici) {
+        await deseneazaFloareMica5Petale(mx, my, mcol, mcentru, mraza);
+      }
+
+      await deseneazaFunda(0, -120);
+
+      muta(0, -242);
+      t.color("#4A192C");
+      await t.write("La mulți ani frumoși, mami!!!", "center", ["Georgia", 19, "bold"]);
+
+      const inimiY = -272;
+      await deseneazaInima(-26, inimiY, 9.5, "#E63946");
+      await deseneazaInima(0, inimiY - 2, 10.5, "#C9184A");
+      await deseneazaInima(26, inimiY, 9.5, "#E63946");
+
+      screen.update();
+    }
+
+    replayBtn.addEventListener("click", runBouquet);
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", runBouquet);
+    } else {
+      runBouquet();
+    }
+  </script>
+</body>
+</html>
